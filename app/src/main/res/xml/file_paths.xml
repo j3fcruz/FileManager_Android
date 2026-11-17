@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only app-private files can be handed to other apps, and only the vault/trash are excluded. -->
+<paths>
+    <files-path name="app_files" path="shared/" />
+    <cache-path name="cache" path="share/" />
+</paths>
