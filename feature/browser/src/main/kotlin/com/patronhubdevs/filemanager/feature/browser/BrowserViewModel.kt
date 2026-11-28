@@ -162,7 +162,7 @@ class BrowserViewModel @Inject constructor(
     private fun load(ref: FileRef, keepSelection: Boolean = false) {
         listJob?.cancel()
         raw.value = emptyList()
-        local.update { it.copy(current = ref, isLoading = true, error = null, selection = if (keepSelection) it.selection else SelectionState()) }
+        local.update { it.copy(current = ref, isAppSandbox = ref.isLocal && ref.value.contains("/Android/data/"), isLoading = true, error = null, selection = if (keepSelection) it.selection else SelectionState()) }
         val acc = ArrayList<FileItem>()
         listJob = viewModelScope.launch {
             directories.list(ref)

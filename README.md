@@ -1,4 +1,4 @@
-# PatronHubDevs File Manager
+# File Manager (PatronHubDevs)
 
 Native Android file manager (Kotlin, Jetpack Compose, Material 3) by PatronHubDevs IT Services.
 Package `com.patronhubdevs.filemanager` · minSdk 26 · compile/target SDK 35 (see caveat below).
@@ -67,8 +67,10 @@ Keystore-protected credentials · light/dark/dynamic theme.
 - **Android modules not compiled; Android behaviour untested** (see status table).
 - **No WorkManager / foreground service.** Operations run in an app-scoped coroutine runner; if Android kills the
   process mid-operation the job stops (destinations stay uncorrupted, but it is not resumed).
-- **Scoped storage is respected, not bypassed.** Browsing arbitrary shared storage requires the user to grant folders
-  via the system picker. On Android 11+ the *root* of Download/internal storage cannot be granted; subfolders can.
+- **Two storage modes, restrictions never bypassed.** *Optional* All files access (`MANAGE_EXTERNAL_STORAGE`, enabled by the
+  user on a Settings screen; shown once, never nagged) gives real full-storage browsing. The SAF *folder access* mode is the permanent
+  fallback: on Android 11+ the *root* of Download/internal storage cannot be granted, subfolders can. Other apps' `Android/data`/`Android/obb`
+  stay closed either way. See `docs/STORAGE_ACCESS.md`.
 - **MediaStore Documents/APK views are best-effort** on Android 11+ (non-media files are only visible if the app created them).
 - **SMB share enumeration is not implemented**: you enter the share name. Folder download is not supported (files only).
   SMB code has not been tested against a real server and `smbj` on Android may need dependency/proguard adjustments.
@@ -81,5 +83,9 @@ Keystore-protected credentials · light/dark/dynamic theme.
 ## Product notes
 - Positioning: privacy-first, offline, no ads/analytics/tracking; network only for user-configured SMB.
 - Suggested tiers: **Free** (browse, ops, ZIP, favorites, trash) · **Pro** (private folder, SMB/SFTP, app lock,
-  themes). Distribution: Play Store (compliant because no `MANAGE_EXTERNAL_STORAGE`) plus GitHub/Gumroad builds.
+  themes). Distribution: GitHub/Gumroad builds with optional All files access. A Play build needs Google's All-files-access declaration (may be refused); remove the two permission lines to ship it SAF-only.
   Licensing/DRM would be a separate layer and is intentionally not in this codebase.
+
+## Versioning and archives
+Bump `APP_VERSION_NAME` / `APP_VERSION_CODE` in `gradle.properties` (shown in Settings → About). `tools/make-zip.sh` creates
+`PatronHubDevsFileManager-v<version>-b<build>-<commit>-source.zip` plus a `.sha256` from the committed tree. See `CHANGELOG.md`.

@@ -44,7 +44,12 @@ class PrivateVault(
 
     // ---------------- key handling ----------------
 
-    private fun masterKey(): ByteArray {
+    // Serializes first-use key creation: two concurrent callers must never each create a different key.
+    private val keyLock = Any()
+
+    private fun masterKey(): ByteArray = synchronized(keyLock) { loadOrCreateMasterKey() }
+
+    private fun loadOrCreateMasterKey(): ByteArray {
         if (masterKeyFile.exists()) {
             return try { wrapCipher.decrypt(masterKeyFile.readBytes(), AAD_KEY) }
             catch (e: DecryptionFailedException) { throw VaultIntegrityException("Vault key unreadable (invalidated or corrupt)", e) }

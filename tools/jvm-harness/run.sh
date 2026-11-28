@@ -20,16 +20,23 @@ FS=$C/filesystem/src/main/kotlin/com/patronhubdevs/filemanager/core/filesystem
 SEC=$C/security/src/main/kotlin/com/patronhubdevs/filemanager/core/security
 MAIN=(
   $C/common/src/main/kotlin/com/patronhubdevs/filemanager/core/common/*.kt
-  $FS/Models.kt $FS/SafTreeIds.kt $FS/MimeCategories.kt $FS/StorageBackend.kt $FS/LocalBackend.kt $FS/DirectoryRepository.kt
-  $FS/ops/OperationModels.kt $FS/ops/FileOperations.kt $FS/archive/*.kt
+  $FS/Models.kt $FS/SafTreeIds.kt $FS/fullaccess/StoragePolicy.kt $FS/MimeCategories.kt $FS/StorageBackend.kt $FS/LocalBackend.kt $FS/DirectoryRepository.kt
+  $ROOT/feature/home/src/main/kotlin/com/patronhubdevs/filemanager/feature/home/HowToHintPolicy.kt $ROOT/feature/settings/src/main/kotlin/com/patronhubdevs/filemanager/feature/settings/HowToContent.kt $FS/ops/OperationModels.kt $FS/ops/SingleFlight.kt $FS/StaleFiles.kt $FS/SearchRefinement.kt $FS/ops/FileOperations.kt $FS/archive/*.kt
   $ROOT/feature/browser/src/main/kotlin/com/patronhubdevs/filemanager/feature/browser/SelectionModel.kt
-  $SEC/CredentialCipher.kt $SEC/CredentialStore.kt $SEC/PinManager.kt $SEC/PrivateVault.kt
+  $ROOT/feature/browser/src/main/kotlin/com/patronhubdevs/filemanager/feature/browser/install/InstallStatus.kt
+  $ROOT/feature/settings/src/main/kotlin/com/patronhubdevs/filemanager/feature/settings/AboutModels.kt
+  $ROOT/feature/settings/src/main/kotlin/com/patronhubdevs/filemanager/feature/settings/ReleaseNotesCatalog.kt
+  $SEC/CredentialCipher.kt $SEC/CredentialStore.kt $SEC/PinManager.kt $SEC/LockPolicy.kt $SEC/RecoveryCodeManager.kt $SEC/PinReset.kt $SEC/AppLockState.kt $SEC/AtomicFiles.kt $SEC/PrivateVault.kt
 )
 TESTS=(
   $C/common/src/test/kotlin/com/patronhubdevs/filemanager/core/common/*.kt
   $C/filesystem/src/test/kotlin/com/patronhubdevs/filemanager/core/filesystem/*.kt
   $C/security/src/test/kotlin/com/patronhubdevs/filemanager/core/security/*.kt
   $ROOT/feature/browser/src/test/kotlin/com/patronhubdevs/filemanager/feature/browser/SelectionModelTest.kt
+  $ROOT/feature/browser/src/test/kotlin/com/patronhubdevs/filemanager/feature/browser/InstallStatusTest.kt
+  $ROOT/feature/settings/src/test/kotlin/com/patronhubdevs/filemanager/feature/settings/AboutModelsTest.kt
+  $ROOT/feature/settings/src/test/kotlin/com/patronhubdevs/filemanager/feature/settings/HowToContentTest.kt
+  $ROOT/feature/home/src/test/kotlin/com/patronhubdevs/filemanager/feature/home/HowToHintPolicyTest.kt
 )
 CP="$OUT/stubs:$JUNIT:$HAM:$COR"
 "$KC/bin/kotlinc-jvm" -nowarn -jvm-target 17 -cp "$CP" -d "$OUT/classes" "${MAIN[@]}" "${TESTS[@]}" 2>&1 | tee "$OUT/reports/compile.log"

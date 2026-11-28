@@ -24,7 +24,11 @@ against small Android stubs (`tools/jvm-harness/stubs`). This is a fallback, **n
 | CredentialStoreTest (no plaintext, tamper, AAD binding, id traversal) | 6 | OK |
 | PinManagerTest (lockout, persistence, fail-closed, no plaintext) | 8 | OK |
 | PrivateVaultTest (round trip, tamper, truncation, reorder, header, trailing data, wrong key) | 12 | OK |
-| **Total** | **103** | **OK (103 tests)** — `reports/jvm-harness/per-class-results.txt`, `junit-full-run.txt` |
+| StoragePolicyTest (Android/data & obb rules by API level, own-package, look-alike folders) | 8 | OK (2 mutants killed) |
+| AllFilesPolicyTest (grant/deny/revoke events, show-once onboarding, restart sequence, direct-path vs SAF routing) | 6 | OK |
+| FullStorageFlowTest (real engine on a volume-root dir: browse, hidden filter, copy/move/rename/delete, blocked-path explanation) | 5 | OK |
+| AboutModelsTest (publisher identity, HTTPS-only link rule, dynamic copyright, version↔release-notes mapping incl. gradle.properties, no newer/unrelated notes, support text) | 11 | OK (2 mutants killed) |
+| **Total** | **133** | **OK (133 tests)** — `reports/jvm-harness/per-class-results.txt`, `junit-full-run.txt` |
 
 ### Mutation checks (are the security tests actually sensitive?)
 Each guard was deliberately broken, the suite re-run, then the change reverted:
@@ -44,6 +48,9 @@ Each guard was deliberately broken, the suite re-run, then the change reverted:
 2. **Private-folder export was corrupted** — the decrypted filename chunk was written ahead of the file content. Regression: `regression - export contains only file content, never the filename`.
 3. **Test-suite gaps** (not product bugs): move fallback and checksum verification were unexercised → `IntegrityTest`.
 
+Gradle task status (Phase 2): all four tasks (`testDebugUnitTest`, `lintDebug`, `assembleDebug`, `connectedDebugAndroidTest`) were attempted and
+failed before compilation on plugin resolution; see `docs/BUILD_INTEGRITY.md`.
+
 ## 3. NOT executed — blocked by the environment
 Exact blocker: the sandbox's egress policy returns **HTTP 403 to CONNECT** for `dl.google.com`, `maven.google.com`,
 `repo.maven.apache.org`, `repo1.maven.org`, `plugins.gradle.org`, `services.gradle.org`, `downloads.gradle.org`, `jitpack.io`
@@ -61,8 +68,33 @@ Evidence: `reports/gradle-projects-BLOCKED.txt` (`gradle projects` parses settin
 | SMB (`SmbjClient`, `NetworkViewModel`) | **Untested**; credential *storage* is covered by `CredentialStoreTest` |
 | All Android-dependent Kotlin (Compose, Hilt, Room, SAF/MediaStore backends, ViewModels) | **Not compiled at all** |
 
+### All files access (Option B + A) status
+- JVM-verified: the pure rules above and the filesystem engine driven as a "full storage" backend. The selection logic was **not changed**.
+- NOT executed: `AllFilesAccess` (Environment.isExternalStorageManager, Settings intents, SharedPreferences), `StorageAccessScreen`, the onboarding
+  screen, resume re-check, Home/Browse routing, SD/USB behaviour. `AllFilesAccessInstrumentedTest` is written but **not run**. Use
+  `docs/STORAGE_ACCESS.md` (device checklist) to verify on hardware.
+
+### About signature (standard 1.1) status
+- JVM-verified: the pure rules (`AboutModels.kt`, `ReleaseNotesCatalog.kt`).
+- NOT executed: `AboutScreen` rendering, light/dark themes, offline behaviour, opening links in the default browser, `BuildConfig.BUILD_TYPE`,
+  `MediaLibraryInfo.VERSION`. `AboutScreenUiTest` is written, **not run**. The website `https://file-manager.patronhubdevs.com` was supplied by the
+  publisher; this build does not check or claim that it is online.
+
 ### Selection fix status
 - JVM: `SelectionState`/`tapAction` fully tested (above). `SelectionGestureTest` (Compose, list + grid long-press, checkbox, tap, layout switch) and `BrowserViewModelTest` selection tests are **written, not run** (need emulator / AndroidX artifacts).
+
+### Search redesign (branch phase5-ui-redesign)
+- JVM (run): `SearchRefinementTest`, 13 tests: type filters, sorts, counts, recent-search dedupe/cap/newline stripping/round-trip. Harness total 154, 0 failures.
+- Accent contrast: computed offline with a script (every pair >= 4.5:1), not verified on a device.
+- Compose: `SearchRefinementUiTest` (chip interaction, accent tokens) **written, not run**. The full `SearchScreen` (focus, IME search, clear button, recents, TalkBack, tablet width) has **no automated UI test yet** because it needs Hilt test wiring.
+
+### First real Gradle result (user-run, Windows)
+- `./gradlew assembleDebug` on 640f858 failed in `:feature:home:compileDebugKotlin`: `HowToHint` used `MaterialTheme`/`Row` without imports. Root cause: the import audit script (`/tmp/audit.py`) had been invoked **without file arguments**, so it checked nothing and printed "0 issues". Fixed: imports added, script now ships as `tools/check-imports.py` and defaults to all tracked .kt files. Its 6 remaining reports are `.size` property false positives in files that already compiled under Gradle. It is a heuristic and not a compiler.
+
+### Help & about (branch phase5-ui-redesign)
+- JVM (run): `HowToHintPolicyTest` (6) and `HowToContentTest` (5). Harness total **165 tests, 0 failures**. Mutation check: loosening the hint policy made 4 tests fail.
+- Compose `HelpAndAboutUiTest` **written, not run** (needs emulator/device): Settings group rows in light/dark, row actions, support row hidden, How to use screen + back, width cap on a 1000 dp window, hint actions in light/dark, non-HTTPS link rejection, dismissal persisted across a fresh repository instance.
+- Not automated: full Settings/Home screens and AppNavHost (bottom bar vs rail), because they need Hilt test wiring; a true process-restart test and the real browser launch/no-browser path also need a device. The dismissal test writes the dismissed flag into the debug app's DataStore on the test device.
 
 ## 4. Dependency audit status
 `gradle/libs.versions.toml` could **not** be verified against Maven. From knowledge only (unverified), the set is intended to be

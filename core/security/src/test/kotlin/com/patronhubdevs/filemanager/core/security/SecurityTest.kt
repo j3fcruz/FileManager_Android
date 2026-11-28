@@ -222,3 +222,224 @@ class PrivateVaultTest {
         val e = add("f", byteArrayOf(1)); assertTrue(vault.delete(e.id)); assertTrue(vault.list().isEmpty())
     }
 }
+
+
+class LockPolicyTest {
+    @Test fun `only a verified pin unlocks`() {
+        assertTrue(LockPolicy.unlocks(PinCheck.Ok))
+        assertFalse(LockPolicy.unlocks(PinCheck.NotSet))
+        assertFalse(LockPolicy.unlocks(PinCheck.Unrecoverable))
+        assertFalse(LockPolicy.unlocks(PinCheck.Wrong(2)))
+        assertFalse(LockPolicy.unlocks(PinCheck.LockedOut(1000)))
+    }
+
+    @Test fun `every non-unlocking result has a message`() {
+        listOf(PinCheck.NotSet, PinCheck.Unrecoverable, PinCheck.Wrong(2), PinCheck.LockedOut(1000))
+            .forEach { assertTrue(LockPolicy.message(it).isNotBlank()) }
+    }
+}
+
+/** Slows key wrapping so the first-use race window is wide enough to hit deterministically. */
+private class SlowEncryptCipher(private val d: SecretCipher) : SecretCipher {
+    override fun encrypt(plain: ByteArray, aad: ByteArray): ByteArray { Thread.sleep(150); return d.encrypt(plain, aad) }
+    override fun decrypt(blob: ByteArray, aad: ByteArray): ByteArray = d.decrypt(blob, aad)
+}
+
+class VaultConcurrentFirstUseTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun `concurrent first adds all stay readable`() {
+        val vault = PrivateVault(File(tmp.root, "vault"), File(tmp.root, "sec/vault.key"), SlowEncryptCipher(SoftwareCipher()), chunkSize = 1024)
+        val n = 8
+        val start = java.util.concurrent.CountDownLatch(1)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(n)
+        try {
+            val futures = (0 until n).map { i ->
+                pool.submit<VaultEntry> {
+                    start.await()
+                    vault.add("f$i.txt", ByteArrayInputStream("content-$i".toByteArray()))
+                }
+            }
+            start.countDown()
+            val entries = futures.map { it.get(30, java.util.concurrent.TimeUnit.SECONDS) }
+            entries.forEachIndexed { i, e ->
+                val out = ByteArrayOutputStream()
+                vault.extract(e.id, out)
+                assertEquals("content-$i", out.toString("UTF-8"))
+            }
+        } finally { pool.shutdownNow() }
+    }
+}
+
+/**
+ * Regression for the Windows-only Gradle failures in PinManagerTest: saving over an EXISTING file must work.
+ * (File.renameTo returns false on Windows when the target exists; the old code treated that as an error.)
+ */
+class AtomicFilesTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun `replaces an existing target and leaves no temp file`() {
+        val target = tmp.newFile("t.bin").apply { writeText("old") }
+        val t = File(tmp.root, "t.bin.tmp").apply { writeText("new") }
+        AtomicFiles.replace(t, target)
+        assertEquals("new", target.readText())
+        assertFalse(t.exists())
+    }
+
+    @Test fun `creates the target when it does not exist`() {
+        val target = File(tmp.root, "fresh.bin")
+        val t = File(tmp.root, "fresh.bin.tmp").apply { writeText("v") }
+        AtomicFiles.replace(t, target)
+        assertEquals("v", target.readText())
+    }
+
+    @Test fun `failure keeps the previous target intact`() {
+        val target = tmp.newFile("keep.bin").apply { writeText("keep") }
+        try { AtomicFiles.replace(File(tmp.root, "missing.tmp"), target); fail("expected an exception") } catch (_: java.io.IOException) { }
+        assertEquals("keep", target.readText())
+    }
+
+    @Test fun `pin record can be rewritten many times in a row`() {
+        val f = File(tmp.newFolder("p"), "pin.bin"); var now = 1_000_000L
+        val pm = PinManager(f, SoftwareCipher(), { now }, iterations = 1_000)
+        pm.setPin("1234".toCharArray())
+        repeat(3) { assertEquals(PinCheck.Ok, pm.verify("1234".toCharArray())) }
+        assertTrue(pm.verify("0000".toCharArray()) is PinCheck.Wrong)
+        pm.setPin("4321".toCharArray())
+        assertEquals(PinCheck.Ok, pm.verify("4321".toCharArray()))
+    }
+
+    @Test fun `credential can be overwritten`() {
+        val store = CredentialStore(tmp.newFolder("c"), SoftwareCipher())
+        store.put("a", "one".toCharArray()); store.put("a", "two".toCharArray())
+        assertEquals("two", String(store.get("a")!!))
+    }
+
+    // ---- AppLockState: system picker round-trip must not relock; everything else still must.
+    private class Clk { var t = 1_000_000L }
+
+    @Test fun `picker round-trip does not relock even with immediate auto-lock`() {
+        val c = Clk(); val st = AppLockState { c.t }; st.unlock()
+        st.beginExternalFlow(); st.onBackgrounded(); c.t += 20_000
+        st.onForegrounded(true, 0)
+        assertFalse(st.locked.value)
+    }
+
+    @Test fun `without external flow immediate auto-lock relocks`() {
+        val c = Clk(); val st = AppLockState { c.t }; st.unlock()
+        st.onBackgrounded(); c.t += 1_000
+        st.onForegrounded(true, 0)
+        assertTrue(st.locked.value)
+    }
+
+    @Test fun `external flow is single use`() {
+        val c = Clk(); val st = AppLockState { c.t }; st.unlock()
+        st.beginExternalFlow(); st.onBackgrounded(); c.t += 5_000; st.onForegrounded(true, 0)
+        st.onBackgrounded(); c.t += 5_000; st.onForegrounded(true, 0)
+        assertTrue(st.locked.value)
+    }
+
+    @Test fun `abandoned picker beyond grace still relocks`() {
+        val c = Clk(); val st = AppLockState { c.t }; st.unlock()
+        st.beginExternalFlow(60_000); st.onBackgrounded(); c.t += 61_000
+        st.onForegrounded(true, 30)
+        assertTrue(st.locked.value)
+    }
+
+}
+
+class RecoveryCodeTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private var now = 1_000_000L
+    private lateinit var file: File
+    private lateinit var rc: RecoveryCodeManager
+
+    @Before fun setUp() { file = File(tmp.newFolder("r"), "recovery.bin"); rc = RecoveryCodeManager(file, SoftwareCipher(), { now }, iterations = 1_000) }
+
+    @Test fun `generates 10 distinct well-formed codes`() {
+        val codes = rc.generate()
+        assertEquals(10, codes.size); assertEquals(10, codes.toSet().size)
+        codes.forEach { assertTrue(it, Regex("[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}").matches(it)) }
+        assertEquals(10, rc.remaining()); assertTrue(rc.isSet())
+    }
+
+    @Test fun `code works once then is spent`() {
+        val c = rc.generate()
+        assertEquals(RecoveryCheck.Ok(9), rc.verifyAndConsume(c[0].toCharArray()))
+        assertTrue(rc.verifyAndConsume(c[0].toCharArray()) is RecoveryCheck.Wrong)
+        assertEquals(9, rc.remaining())
+        assertEquals(RecoveryCheck.Ok(8), rc.verifyAndConsume(c[1].toCharArray()))
+    }
+
+    @Test fun `input is forgiving about case spaces dashes and look-alikes`() {
+        val c = rc.generate()[3]
+        val messy = " " + c.lowercase().replace("-", " ") + " "
+        assertTrue(rc.verifyAndConsume(messy.toCharArray()) is RecoveryCheck.Ok)
+        assertEquals("00111AB2", RecoveryCodeManager.normalize("OOll-1ab2"))
+    }
+
+    @Test fun `regenerating invalidates the old set`() {
+        val old = rc.generate(); val new = rc.generate()
+        assertTrue(rc.verifyAndConsume(old[0].toCharArray()) is RecoveryCheck.Wrong)
+        assertTrue(rc.verifyAndConsume(new[0].toCharArray()) is RecoveryCheck.Ok)
+    }
+
+    @Test fun `wrong codes escalate to lockout and the lockout persists across restart`() {
+        rc.generate()
+        repeat(4) { assertTrue(rc.verifyAndConsume("ZZZZ-ZZZZ".toCharArray()) is RecoveryCheck.Wrong) }
+        assertTrue(rc.verifyAndConsume("ZZZZ-ZZZZ".toCharArray()) is RecoveryCheck.LockedOut)
+        val reopened = RecoveryCodeManager(file, SoftwareCipher(), { now }, 1_000)
+        assertTrue(reopened.verifyAndConsume("ZZZZ-ZZZZ".toCharArray()) is RecoveryCheck.LockedOut)
+        now += 31_000
+        val again = reopened.verifyAndConsume("ZZZZ-ZZZZ".toCharArray()) // delay elapsed; a further miss re-locks for longer
+        assertTrue(again is RecoveryCheck.LockedOut && again.retryAfterMillis > 30_000)
+    }
+
+    @Test fun `correct code is refused while locked out`() {
+        val c = rc.generate()
+        repeat(5) { rc.verifyAndConsume("ZZZZ-ZZZZ".toCharArray()) }
+        assertTrue(rc.verifyAndConsume(c[0].toCharArray()) is RecoveryCheck.LockedOut)
+    }
+
+    @Test fun `not set and unrecoverable fail closed`() {
+        assertEquals(RecoveryCheck.NotSet, rc.verifyAndConsume("AAAA-AAAA".toCharArray()))
+        rc.generate()
+        val other = RecoveryCodeManager(file, SoftwareCipher(ByteArray(32) { 77 }), { now }, 1_000)
+        assertEquals(RecoveryCheck.Unrecoverable, other.verifyAndConsume("AAAA-AAAA".toCharArray()))
+        assertEquals(0, other.remaining())
+    }
+
+    @Test fun `file holds no plaintext code`() {
+        val c = rc.generate()
+        val raw = String(file.readBytes(), Charsets.ISO_8859_1)
+        c.forEach { assertFalse(raw.contains(it)); assertFalse(raw.contains(it.replace("-", ""))) }
+    }
+
+    @Test fun `pin reset consumes a code sets the pin and clears pin lockout`() {
+        val pinFile = File(file.parentFile, "pin.bin")
+        val pin = PinManager(pinFile, SoftwareCipher(), { now }, 1_000); pin.setPin("1234".toCharArray())
+        repeat(5) { pin.verify("0000".toCharArray()) }
+        assertTrue(pin.verify("1234".toCharArray()) is PinCheck.LockedOut)
+        val codes = rc.generate()
+        val r = PinReset(pin, rc).reset(codes[0].toCharArray(), "987654".toCharArray())
+        assertEquals(PinResetResult.Done(9), r)
+        assertEquals(PinCheck.Ok, pin.verify("987654".toCharArray()))
+        assertTrue(PinReset(pin, rc).reset(codes[0].toCharArray(), "1111".toCharArray()) is PinResetResult.Rejected) // spent
+        assertEquals(PinCheck.Ok, pin.verify("987654".toCharArray())) // unchanged
+    }
+
+    @Test fun `invalid new pin does not burn a code`() {
+        val pin = PinManager(File(file.parentFile, "pin.bin"), SoftwareCipher(), { now }, 1_000); pin.setPin("1234".toCharArray())
+        val codes = rc.generate()
+        assertTrue(PinReset(pin, rc).reset(codes[0].toCharArray(), "12".toCharArray()) is PinResetResult.InvalidPin)
+        assertEquals(10, rc.remaining())
+        assertEquals(PinCheck.Ok, pin.verify("1234".toCharArray()))
+    }
+
+    @Test fun `export text lists all codes with publisher`() {
+        val c = rc.generate()
+        val t = RecoveryCodeManager.formatForExport(c, "File Manager", "PatronHubDevs IT Services")
+        c.forEach { assertTrue(t.contains(it)) }
+        assertTrue(t.contains("PatronHubDevs IT Services"))
+    }
+}

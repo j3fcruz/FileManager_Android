@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Media read access, requested at runtime only when the user opens Images/Videos/Audio. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -11,15 +12,34 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
-    <!-- Deliberately NOT declared: MANAGE_EXTERNAL_STORAGE, WRITE_EXTERNAL_STORAGE, QUERY_ALL_PACKAGES,
-         REQUEST_INSTALL_PACKAGES, location, contacts. See docs/PERMISSIONS.md. -->
+    <!-- OPTIONAL full shared-storage access. Never requested automatically: the user enables it on the
+         "Storage access" screen (or the one-time onboarding), and the app keeps working through the Storage
+         Access Framework and MediaStore when it is off. API 30+: MANAGE_EXTERNAL_STORAGE (Settings screen).
+         API 26-29: legacy WRITE_EXTERNAL_STORAGE runtime permission. See docs/PERMISSIONS.md. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
+    <!-- Install APKs the user opens in the app (PackageInstaller; Android always shows its own confirmation, and the
+         user must separately allow "Install unknown apps" for this app). Never silent, never automatic.
+         Deliberately NOT declared: QUERY_ALL_PACKAGES, location, contacts. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Lets the "Open" button after an install resolve launcher apps; not QUERY_ALL_PACKAGES. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <application
         android:name=".PhdApplication"
         android:allowBackup="false"
+        android:requestLegacyExternalStorage="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.PatronHub"
@@ -34,6 +54,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name="com.patronhubdevs.filemanager.feature.browser.install.InstallResultReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

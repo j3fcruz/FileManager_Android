@@ -86,7 +86,7 @@ fun NetworkScreen(onBack: () -> Unit, viewModel: NetworkViewModel = hiltViewMode
                 actions = {
                     if (connected != null) {
                         IconButton(onClick = { mkdirDialog = true }) { Icon(Icons.Outlined.CreateNewFolder, "New remote folder") }
-                        IconButton(onClick = { uploadPicker.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.Upload, "Upload file") }
+                        IconButton(onClick = { viewModel.expectExternalUi(); uploadPicker.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.Upload, "Upload file") }
                     }
                 },
             )
@@ -120,7 +120,7 @@ fun NetworkScreen(onBack: () -> Unit, viewModel: NetworkViewModel = hiltViewMode
                             leadingContent = { Icon(if (e.isDirectory) Icons.Outlined.Folder else Icons.AutoMirrored.Outlined.InsertDriveFile, null) },
                             trailingContent = {
                                 androidx.compose.foundation.layout.Row {
-                                    if (!e.isDirectory) IconButton(onClick = { downloadTarget = e; destPicker.launch(null) }) { Icon(Icons.Outlined.Download, "Download ${e.name}") }
+                                    if (!e.isDirectory) IconButton(onClick = { downloadTarget = e; viewModel.expectExternalUi(); destPicker.launch(null) }) { Icon(Icons.Outlined.Download, "Download ${e.name}") }
                                     IconButton(onClick = { deleteTarget = e }) { Icon(Icons.Outlined.Delete, "Delete ${e.name}") }
                                 }
                             },

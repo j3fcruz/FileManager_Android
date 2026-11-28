@@ -23,6 +23,13 @@ object SecurityModule {
         PinManager(File(c.noBackupFilesDir, "security/pin.bin"), cipher)
 
     @Provides @Singleton
+    fun recovery(@ApplicationContext c: Context, cipher: SecretCipher) =
+        RecoveryCodeManager(File(c.noBackupFilesDir, "security/recovery.bin"), cipher)
+
+    @Provides @Singleton
+    fun pinReset(pin: PinManager, recovery: RecoveryCodeManager) = PinReset(pin, recovery)
+
+    @Provides @Singleton
     fun vault(@ApplicationContext c: Context, cipher: SecretCipher) =
         PrivateVault(File(c.filesDir, "vault"), File(c.noBackupFilesDir, "security/vault.key"), cipher)
 

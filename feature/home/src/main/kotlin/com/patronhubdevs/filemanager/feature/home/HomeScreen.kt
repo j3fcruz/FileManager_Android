@@ -3,6 +3,8 @@ package com.patronhubdevs.filemanager.feature.home
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,7 +28,7 @@ import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.SdCard
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Usb
@@ -35,6 +37,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -48,9 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.patronhubdevs.filemanager.core.common.Formatters
 import com.patronhubdevs.filemanager.core.designsystem.AppTopBar
@@ -76,10 +83,12 @@ data class HomeActions(
     val openTrash: () -> Unit,
     val openNetwork: () -> Unit,
     val openVault: () -> Unit,
-    val openSettings: () -> Unit,
     val openFavorites: () -> Unit,
     val openSearch: (ref: String) -> Unit = {},
     val openRecent: () -> Unit = {},
+    val openStorageAccess: () -> Unit = {},
+    val openOnboarding: () -> Unit = {},
+    val openHowTo: () -> Unit = {},
 )
 
 /** Dashboard: real storage statistics, categories, quick access and recent files. */
@@ -90,7 +99,8 @@ fun HomeScreen(actions: HomeActions, viewModel: HomeViewModel = hiltViewModel())
     val access = rememberStorageAccess(s, viewModel, actions)
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(s.message) { s.message?.let { snackbar.showSnackbar(it); viewModel.consumeMessage() } }
-    LaunchedEffect(Unit) { viewModel.refresh() } // pick up SD/USB changes and new grants when returning
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() } // SD/USB changes, new grants, permission toggled in Settings
+    LaunchedEffect(s.showOnboarding) { if (s.showOnboarding) actions.openOnboarding() }
 
     var searchHint by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(searchHint) { searchHint?.let { snackbar.showSnackbar(it); searchHint = null } }
@@ -103,12 +113,10 @@ fun HomeScreen(actions: HomeActions, viewModel: HomeViewModel = hiltViewModel())
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             AppTopBar(
-                title = "PatronHubDevs",
-                subtitle = "File Manager",
+                title = "File Manager",
                 leading = { BrandMark(Modifier.padding(start = Spacing.lg, end = Spacing.sm)) },
                 actions = {
                     IconButton(onClick = ::startSearch) { Icon(Icons.Outlined.Search, "Search") }
-                    IconButton(onClick = actions.openSettings) { Icon(Icons.Outlined.Settings, "Settings") }
                 },
             )
         },
@@ -120,6 +128,12 @@ fun HomeScreen(actions: HomeActions, viewModel: HomeViewModel = hiltViewModel())
                 contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = Spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
+                if (s.showHowToHint) item(key = "howto_hint") {
+                    HowToHint(
+                        onOpen = { viewModel.dismissHowToHint(); actions.openHowTo() },
+                        onDismiss = viewModel::dismissHowToHint,
+                    )
+                }
                 item { SectionHeader("Storage") }
                 items(s.volumes, key = { it.label + it.kind }) { v ->
                     val granted = s.volumeGrants.containsKey(v.safVolumeId)
@@ -134,7 +148,7 @@ fun HomeScreen(actions: HomeActions, viewModel: HomeViewModel = hiltViewModel())
                             "${Formatters.size(v.usedBytes)} used of ${Formatters.size(v.totalBytes)} · ${Formatters.size(v.freeBytes)} free"
                         } else if (v.isMounted) "Usage unavailable" else "Not mounted",
                         usedFraction = if (v.totalBytes > 0) v.usedFraction else 0f,
-                        hint = volumeHint(v, granted),
+                        hint = volumeHint(v, granted, s.fullAccess),
                         enabled = v.isMounted,
                         onClick = { access.openVolume(v) },
                         footer = footer,
@@ -144,6 +158,18 @@ fun HomeScreen(actions: HomeActions, viewModel: HomeViewModel = hiltViewModel())
                     OutlinedButton(onClick = access.addFolder) {
                         Icon(Icons.Outlined.CreateNewFolder, null, Modifier.size(IconSize.sm))
                         Text("  Add folder access", maxLines = 1)
+                    }
+                }
+
+                item {
+                    SettingsGroup("", Modifier.padding(horizontal = 0.dp)) {
+                        SettingsItem(
+                            title = "Storage access",
+                            subtitle = (if (s.fullAccess) "Full access: Enabled" else "Full access: Not enabled") + " · Folder access: ${s.safRoots.size} granted",
+                            icon = Icons.Outlined.Security,
+                            onClick = actions.openStorageAccess,
+                            trailing = { Icon(Icons.Outlined.ChevronRight, null, tint = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant) },
+                        )
                     }
                 }
 
@@ -239,10 +265,35 @@ private fun volumeIcon(v: StorageVolumeInfo): ImageVector = when (v.kind) {
     else -> Icons.Outlined.Smartphone
 }
 
-private fun volumeHint(v: StorageVolumeInfo, granted: Boolean): String? = when {
+private fun volumeHint(v: StorageVolumeInfo, granted: Boolean, fullAccess: Boolean): String? = when {
     !v.isMounted -> null
+    fullAccess && v.fullRoot != null -> "Full storage access is on. Tap to browse."
     granted -> "Access granted. Tap to browse."
     v.kind == VolumeKind.INTERNAL && Build.VERSION.SDK_INT >= 30 ->
         "Tap to choose a folder (e.g. DCIM, Documents, Music). Android 11+ does not allow granting the whole internal storage."
     else -> "Tap to grant access to this volume."
+}
+
+/** Compact one-time hint. Dismissal (or opening the guide) is persisted so it never returns. */
+@Composable
+fun HowToHint(onOpen: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier.fillMaxWidth().testTag("howto_hint"),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Column(Modifier.padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.md, bottom = Spacing.xs)) {
+            Text("New here?", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "You can open How to use any time from Settings.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = Spacing.xxs),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("Dismiss") }
+                TextButton(onClick = onOpen) { Text("How to use") }
+            }
+        }
+    }
 }

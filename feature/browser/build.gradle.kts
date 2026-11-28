@@ -30,6 +30,7 @@ dependencies {
     implementation(libs.androidx.hilt.navigation.compose)
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
+    implementation(libs.androidx.annotation.experimental)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
     implementation(libs.kotlinx.coroutines.android)

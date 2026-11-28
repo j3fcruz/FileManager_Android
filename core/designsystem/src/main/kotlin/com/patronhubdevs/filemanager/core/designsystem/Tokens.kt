@@ -86,3 +86,27 @@ internal val DarkSemanticColors = SemanticColors(
 )
 
 val LocalSemanticColors = staticCompositionLocalOf { LightSemanticColors }
+
+/**
+ * Restrained per-type accents for file icons (images, video, audio, documents, archives, APKs).
+ * Muted so a long list does not turn into a rainbow; type is also always carried by the icon shape
+ * and the label, never by color alone.
+ */
+enum class AccentRole { IMAGE, VIDEO, AUDIO, DOCUMENT, ARCHIVE, APK, FOLDER, NEUTRAL }
+
+@Immutable
+class TypeAccent(val color: Color, val container: Color)
+
+private fun accent(light: Long, lightBg: Long, dark: Long, darkBg: Long, isDark: Boolean) =
+    if (isDark) TypeAccent(Color(dark), Color(darkBg)) else TypeAccent(Color(light), Color(lightBg))
+
+/** Returns the accent for [role]. WCAG contrast of each color on its own container was computed offline (script, not a device): every pair >= 4.5:1 in light and dark. */
+fun typeAccent(role: AccentRole, isDark: Boolean): TypeAccent? = when (role) {
+    AccentRole.IMAGE -> accent(0xFF8A3B7D, 0xFFFBE3F5, 0xFFF1B0E3, 0xFF5A1F51, isDark)
+    AccentRole.VIDEO -> accent(0xFFA3321F, 0xFFFFE1DB, 0xFFFFB4A3, 0xFF6B1B0E, isDark)
+    AccentRole.AUDIO -> accent(0xFF00696B, 0xFFCDF4F5, 0xFF4FDADD, 0xFF004F51, isDark)
+    AccentRole.DOCUMENT -> accent(0xFF1B5FBF, 0xFFD8E3FF, 0xFFABC7FF, 0xFF00458F, isDark)
+    AccentRole.ARCHIVE -> accent(0xFF7A5A00, 0xFFFFEBBE, 0xFFF0C25E, 0xFF4F3B00, isDark)
+    AccentRole.APK -> accent(0xFF176B32, 0xFFD7F5DD, 0xFF7ADB8E, 0xFF00531F, isDark)
+    AccentRole.FOLDER, AccentRole.NEUTRAL -> null
+}

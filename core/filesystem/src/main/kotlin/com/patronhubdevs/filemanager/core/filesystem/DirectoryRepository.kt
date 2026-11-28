@@ -3,6 +3,7 @@ package com.patronhubdevs.filemanager.core.filesystem
 import com.patronhubdevs.filemanager.core.common.AppResult
 import com.patronhubdevs.filemanager.core.common.FileError
 import com.patronhubdevs.filemanager.core.common.runFileCatching
+import com.patronhubdevs.filemanager.core.filesystem.fullaccess.StoragePolicy
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
@@ -22,9 +23,18 @@ sealed interface ListingEvent {
 class DirectoryRepository(
     private val router: BackendRouter,
     private val io: CoroutineDispatcher,
+    /** Used only to explain Android's Android/data and Android/obb restriction instead of showing "empty". */
+    private val ownPackage: String = "",
+    private val sdkInt: Int = 0,
 ) {
     fun list(dir: FileRef, batchSize: Int = 500): Flow<ListingEvent> = channelFlow {
         val backend = router.backendFor(dir)
+        val restriction = if (dir.isSaf || dir.isMedia) StoragePolicy.Restriction.NONE
+        else StoragePolicy.restriction(dir.value, ownPackage, sdkInt)
+        if (restriction == StoragePolicy.Restriction.BLOCKED_APP_DIR) {
+            send(ListingEvent.Failed(FileError.InvalidOperation(StoragePolicy.RESTRICTED_MESSAGE)))
+            return@channelFlow
+        }
         val buffer = ArrayList<FileItem>(batchSize)
         var total = 0
         val result = runFileCatching(dir.value) {
@@ -42,9 +52,18 @@ class DirectoryRepository(
         when (result) {
             is AppResult.Success -> {
                 if (buffer.isNotEmpty()) send(ListingEvent.Batch(buffer.toList(), total))
-                send(ListingEvent.Complete(total))
+                // Some Android versions return an empty listing instead of an error for another app's
+                // Android/data; an empty result there means "blocked", not "no files".
+                if (total == 0 && restriction == StoragePolicy.Restriction.LIKELY_BLOCKED_APP_DIR) {
+                    send(ListingEvent.Failed(FileError.InvalidOperation(StoragePolicy.RESTRICTED_MESSAGE)))
+                } else send(ListingEvent.Complete(total))
             }
-            is AppResult.Failure -> send(ListingEvent.Failed(result.error))
+            is AppResult.Failure -> send(
+                ListingEvent.Failed(
+                    if (restriction != StoragePolicy.Restriction.NONE && result.error is FileError.PermissionDenied)
+                        FileError.InvalidOperation(StoragePolicy.RESTRICTED_MESSAGE) else result.error,
+                ),
+            )
         }
     }.flowOn(io)
 

@@ -38,12 +38,16 @@ import com.patronhubdevs.filemanager.core.common.NavArg
 import com.patronhubdevs.filemanager.feature.archive.ArchiveScreen
 import com.patronhubdevs.filemanager.feature.browser.BrowserScreen
 import com.patronhubdevs.filemanager.feature.browser.preview.PreviewScreen
+import com.patronhubdevs.filemanager.feature.home.AllFilesOnboardingScreen
+import com.patronhubdevs.filemanager.feature.home.StorageAccessScreen
 import com.patronhubdevs.filemanager.feature.home.FavoritesScreen
 import com.patronhubdevs.filemanager.feature.home.HomeActions
 import com.patronhubdevs.filemanager.feature.home.HomeScreen
 import com.patronhubdevs.filemanager.feature.home.TrashScreen
 import com.patronhubdevs.filemanager.feature.network.NetworkScreen
 import com.patronhubdevs.filemanager.feature.search.SearchScreen
+import com.patronhubdevs.filemanager.feature.settings.AboutScreen
+import com.patronhubdevs.filemanager.feature.settings.HowToScreen
 import com.patronhubdevs.filemanager.feature.settings.SettingsScreen
 import com.patronhubdevs.filemanager.feature.settings.VaultScreen
 
@@ -60,6 +64,10 @@ private object Routes {
     const val NETWORK = "network"
     const val VAULT = "vault"
     const val SETTINGS = "settings"
+    const val STORAGE_ACCESS = "storage_access"
+    const val ABOUT = "about"
+    const val HOWTO = "how_to_use"
+    const val ONBOARDING = "storage_onboarding"
 
     // All dynamic segments are Base64url (see NavArg) so any path/URI is route-safe.
     fun browser(ref: String, label: String) = "browser/${NavArg.encode(ref)}/${NavArg.encode(label)}"
@@ -106,10 +114,12 @@ fun AppNavHost(nav: NavHostController = rememberNavController()) {
             openTrash = { nav.navigate(Routes.TRASH) },
             openNetwork = { nav.navigate(Routes.NETWORK) },
             openVault = { nav.navigate(Routes.VAULT) },
-            openSettings = { goTop(Routes.SETTINGS) },
             openFavorites = { goTop(Routes.FAVORITES) },
             openSearch = { nav.navigate(Routes.search(it)) },
             openRecent = { goTop(Routes.RECENT) },
+            openStorageAccess = { nav.navigate(Routes.STORAGE_ACCESS) { launchSingleTop = true } },
+            openOnboarding = { nav.navigate(Routes.ONBOARDING) { launchSingleTop = true } },
+            openHowTo = { nav.navigate(Routes.HOWTO) { launchSingleTop = true } },
         )
     }
 
@@ -185,7 +195,15 @@ private fun AppNavGraph(nav: NavHostController, actions: HomeActions, modifier: 
                 onBack = null,
                 onOpenNetwork = { nav.navigate(Routes.NETWORK) },
                 onOpenVault = { nav.navigate(Routes.VAULT) },
+                onOpenStorageAccess = { nav.navigate(Routes.STORAGE_ACCESS) { launchSingleTop = true } },
+                onOpenAbout = { nav.navigate(Routes.ABOUT) { launchSingleTop = true } },
+                onOpenHowTo = { nav.navigate(Routes.HOWTO) { launchSingleTop = true } },
+                supportUrl = AppAbout.PRODUCT_WEBSITE,
             )
         }
+        composable(Routes.HOWTO) { HowToScreen(onBack = { nav.popBackStack() }) }
+        composable(Routes.ABOUT) { AboutScreen(onBack = { nav.popBackStack() }, extras = AppAbout.extras()) }
+        composable(Routes.STORAGE_ACCESS) { StorageAccessScreen(onBack = { nav.popBackStack() }, actions = actions) }
+        composable(Routes.ONBOARDING) { AllFilesOnboardingScreen(onDone = { nav.popBackStack() }) }
     }
 }

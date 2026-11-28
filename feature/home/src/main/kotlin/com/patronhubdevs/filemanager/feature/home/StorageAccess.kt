@@ -15,11 +15,13 @@ import androidx.compose.runtime.setValue
 import com.patronhubdevs.filemanager.core.filesystem.MediaKind
 import com.patronhubdevs.filemanager.core.filesystem.SafTreeIds
 import com.patronhubdevs.filemanager.core.filesystem.StorageVolumeInfo
+import com.patronhubdevs.filemanager.core.filesystem.fullaccess.AllFilesPolicy
 
 /**
  * All permission / SAF-grant flows used by the dashboard and the Browse tab, in one place.
  * Behavior is unchanged from the previous HomeScreen: scoped storage is respected, grants are
- * persisted by [HomeViewModel.onTreeGranted], and nothing broad (MANAGE_EXTERNAL_STORAGE) is requested.
+ * persisted by [HomeViewModel.onTreeGranted]. When the optional All files access is granted, volumes open by
+ * direct path; otherwise (and always as the fallback) the SAF flow below is used unchanged.
  */
 @Stable
 class StorageAccess internal constructor(
@@ -57,7 +59,11 @@ fun rememberStorageAccess(state: HomeUiState, viewModel: HomeViewModel, actions:
         StorageAccess(
             openVolume = { v ->
                 val grant = current.volumeGrants[v.safVolumeId]
-                if (grant != null) {
+                val root = v.fullRoot
+                if (root != null && AllFilesPolicy.useDirectPath(current.fullAccess, true, v.isMounted)) {
+                    // Option B: All files access granted -> real filesystem path.
+                    act.openBrowser(root.value, v.label)
+                } else if (grant != null) {
                     act.openBrowser(DocumentsContract.buildDocumentUriUsingTree(grant, DocumentsContract.getTreeDocumentId(grant)).toString(), v.label)
                 } else {
                     pendingVolume = v

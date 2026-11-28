@@ -9,9 +9,6 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "phd_settings")
@@ -42,6 +39,8 @@ class SettingsRepository(private val context: Context) {
         val bio = booleanPreferencesKey("bio")
         val autoLock = longPreferencesKey("auto_lock")
         val confirmDelete = booleanPreferencesKey("confirm_delete")
+        val recentSearches = stringPreferencesKey("recent_searches")
+        val howToHintDismissed = booleanPreferencesKey("howto_hint_dismissed")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -59,11 +58,23 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
+    /** Recent search queries (additive key; local only, newest first). Stored encoded; see RecentSearches in core:filesystem. */
+    val recentSearchesRaw: Flow<String> = context.dataStore.data.map { it[K.recentSearches].orEmpty() }
+
+    suspend fun setRecentSearchesRaw(raw: String) {
+        context.dataStore.edit { p -> if (raw.isEmpty()) p.remove(K.recentSearches) else p[K.recentSearches] = raw }
+    }
+
+    /** First-run "How to use" hint on Home: false until dismissed, then true forever (additive key). */
+    val howToHintDismissed: Flow<Boolean> = context.dataStore.data.map { it[K.howToHintDismissed] ?: false }
+
+    suspend fun dismissHowToHint() { context.dataStore.edit { it[K.howToHintDismissed] = true } }
+
     suspend fun update(block: (AppSettings) -> AppSettings) {
         context.dataStore.edit { p ->
             val n = block(
                 AppSettings(
-                    p[K.theme] ?: "SYSTEM", p[K.dynamic] ?: true, p[K.hidden] ?: false, p[K.grid] ?: false,
+                    p[K.theme] ?: "SYSTEM", p[K.dynamic] ?: false, p[K.hidden] ?: false, p[K.grid] ?: false,
                     p[K.sortField] ?: "NAME", p[K.sortDesc] ?: false, p[K.lock] ?: false, p[K.bio] ?: false,
                     p[K.autoLock] ?: 30, p[K.confirmDelete] ?: true,
                 ),
@@ -73,25 +84,5 @@ class SettingsRepository(private val context: Context) {
             p[K.lock] = n.appLockEnabled; p[K.bio] = n.biometricEnabled
             p[K.autoLock] = n.autoLockSeconds; p[K.confirmDelete] = n.confirmDelete
         }
-    }
-}
-
-/**
- * Process-wide lock state. Starts LOCKED when the app lock is enabled; relocks after the app has
- * been in the background longer than the configured timeout.
- */
-class AppLockState(private val clock: () -> Long = System::currentTimeMillis) {
-    private val _locked = MutableStateFlow(true)
-    val locked: StateFlow<Boolean> = _locked.asStateFlow()
-    private var backgroundedAt: Long = 0
-
-    fun unlock() { _locked.value = false }
-    fun lock() { _locked.value = true }
-
-    fun onBackgrounded() { backgroundedAt = clock() }
-
-    fun onForegrounded(lockEnabled: Boolean, timeoutSeconds: Long) {
-        if (!lockEnabled) { _locked.value = false; return }
-        if (backgroundedAt != 0L && clock() - backgroundedAt >= timeoutSeconds * 1000) _locked.value = true
     }
 }

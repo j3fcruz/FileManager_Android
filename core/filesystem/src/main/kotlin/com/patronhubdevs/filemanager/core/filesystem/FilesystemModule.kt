@@ -30,11 +30,13 @@ object FilesystemModule {
 
     @Provides @Singleton fun safPermissions(@ApplicationContext c: Context) = SafPermissionStore(c)
     @Provides @Singleton fun volumes(@ApplicationContext c: Context) = StorageVolumes(c)
+    @Provides @Singleton fun allFiles(@ApplicationContext c: Context) = com.patronhubdevs.filemanager.core.filesystem.fullaccess.AllFilesAccess(c)
     @Provides @Singleton fun ops(r: BackendRouter) = FileOperations(r)
     @Provides @Singleton fun zip(r: BackendRouter) = ZipEngine(r)
 
     @Provides @Singleton
-    fun directories(r: BackendRouter, @IoDispatcher io: CoroutineDispatcher) = DirectoryRepository(r, io)
+    fun directories(r: BackendRouter, @IoDispatcher io: CoroutineDispatcher, @ApplicationContext c: Context) =
+        DirectoryRepository(r, io, c.packageName, android.os.Build.VERSION.SDK_INT)
 
     @Provides @Singleton
     fun trash(

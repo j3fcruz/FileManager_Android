@@ -1,5 +1,12 @@
 package com.patronhubdevs.filemanager
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.patronhubdevs.filemanager.core.filesystem.StaleFiles
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import java.io.File
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -43,10 +50,19 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
-        // Hide content from recents screenshots while the lock is enabled.
+        // Secure by default until the setting is known, so no frame can be captured before it loads; then follow the
+        // app-lock setting continuously (also when it is toggled while the app is running).
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         lifecycleScope.launch {
-            if (settings.settings.first().appLockEnabled) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+            repeatOnLifecycle(Lifecycle.State.CREATED) {
+                settings.settings.map { it.appLockEnabled }.distinctUntilChanged().collect { enabled ->
+                    if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
         }
+        // Remove temporary share copies older than an hour (they are only needed while the receiving app reads them).
+        lifecycleScope.launch(Dispatchers.IO) { StaleFiles.purge(File(cacheDir, "share"), STALE_SHARE_MS) }
     }
 
     override fun onStop() {
@@ -61,4 +77,6 @@ class MainActivity : FragmentActivity() {
             lockState.onForegrounded(s.appLockEnabled, s.autoLockSeconds)
         }
     }
+
+    private companion object { const val STALE_SHARE_MS = 60L * 60 * 1000 }
 }

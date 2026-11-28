@@ -24,7 +24,7 @@ class CredentialStore(private val dir: File, private val cipher: SecretCipher) {
             val blob = cipher.encrypt(bytes, id.toByteArray())
             val tmp = File(dir, "$id.tmp")
             tmp.writeBytes(blob)
-            if (!tmp.renameTo(fileFor(id))) { tmp.delete(); error("Could not persist credential") }
+            AtomicFiles.replace(tmp, fileFor(id))
         } finally {
             bytes.fill(0)
         }

@@ -161,6 +161,7 @@ class FileOperationsTest {
     @Test fun `unreadable destination permission failure maps to error`() {
         if (System.getProperty("user.name") == "root") return // root ignores permission bits
         val ro = tmp.newFolder("ro").also { it.setWritable(false) }
+        if (ro.canWrite()) { ro.setWritable(true); return } // e.g. Windows ignores the read-only flag on directories
         val f = File(src, "a").apply { writeText("1") }
         val r = ops.copy(listOf(f.item()), ro.ref(), CollisionPolicy.SKIP, FAIL_ON_ASK, NO_PROGRESS, NEVER_CANCEL)
         ro.setWritable(true)

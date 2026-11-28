@@ -41,6 +41,7 @@ class NetworkViewModel @Inject constructor(
     private val profiles: NetworkProfileDao,
     private val credentials: CredentialStore,
     private val router: BackendRouter,
+    private val lock: com.patronhubdevs.filemanager.core.security.AppLockState,
     @ApplicationContext private val context: Context,
     @IoDispatcher private val io: CoroutineDispatcher,
 ) : ViewModel() {
@@ -48,6 +49,9 @@ class NetworkViewModel @Inject constructor(
     private val local = MutableStateFlow(NetworkUiState())
     val state: StateFlow<NetworkUiState> = combine(local, profiles.observeAll()) { l, p -> l.copy(profiles = p) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NetworkUiState())
+
+    /** Leaving for the system picker must not trigger the app lock on return. */
+    fun expectExternalUi() = lock.beginExternalFlow()
 
     private var client: RemoteFileClient? = null
 

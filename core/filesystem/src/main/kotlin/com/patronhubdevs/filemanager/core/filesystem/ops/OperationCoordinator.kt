@@ -17,7 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
@@ -58,6 +58,7 @@ class OperationCoordinator(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + io)
     private var job: Job? = null
+    private val flight = SingleFlight()
     @Volatile private var cancelFlag = false
 
     private val _running = MutableStateFlow<RunningOperation?>(null)
@@ -72,30 +73,39 @@ class OperationCoordinator(
     fun consumeResult() { _results.value = null }
     fun cancel() { cancelFlag = true; _prompt.value?.resolve(CollisionPolicy.SKIP, true) }
 
-    val isBusy: Boolean get() = job?.isActive == true
+    val isBusy: Boolean get() = flight.isActive
 
     private val cancelCheck = CancellationCheck { cancelFlag }
 
     private fun start(type: OperationType, title: String, body: suspend () -> OperationResult): Boolean {
-        if (isBusy) return false // one job at a time keeps IO predictable on low-end devices
+        if (!flight.tryAcquire()) return false // atomic: one job at a time keeps IO predictable on low-end devices
         cancelFlag = false
         _running.value = RunningOperation(type, title, null)
         job = scope.launch {
-            val result = try {
-                body()
-            } catch (e: Exception) {
-                OperationResult(type, title, OperationReport(0, 0, listOf(ItemFailure(title, FileError.Io(e.message ?: "Unexpected error", e))), false))
+            try {
+                val result = try {
+                    body()
+                } catch (e: CancellationException) {
+                    throw e // never swallow structured cancellation
+                } catch (e: Exception) {
+                    OperationResult(type, title, OperationReport(0, 0, listOf(ItemFailure(title, FileError.Io(e.message ?: "Unexpected error", e))), false))
+                }
+                val r = result.report
+                val status = when {
+                    r.cancelled -> OperationStatus.CANCELLED
+                    r.failures.isEmpty() -> OperationStatus.SUCCESS
+                    r.succeeded > 0 -> OperationStatus.PARTIAL
+                    else -> OperationStatus.FAILED
+                }
+                runCatching { meta.recordOperation(type, status, r.succeeded + r.failures.size, r.failures.size, result.summary()) }
+                _running.value = null
+                _results.value = result
+            } finally {
+                // Always leave a clean state, even if the job was cancelled or threw.
+                _running.value = null
+                _prompt.value = null
+                flight.release()
             }
-            val r = result.report
-            val status = when {
-                r.cancelled -> OperationStatus.CANCELLED
-                r.failures.isEmpty() -> OperationStatus.SUCCESS
-                r.succeeded > 0 -> OperationStatus.PARTIAL
-                else -> OperationStatus.FAILED
-            }
-            runCatching { meta.recordOperation(type, status, r.succeeded + r.failures.size, r.failures.size, result.summary()) }
-            _running.value = null
-            _results.value = result
         }
         return true
     }
@@ -109,8 +119,7 @@ class OperationCoordinator(
                 val deferred = CompletableDeferred<Pair<CollisionPolicy, Boolean>>()
                 _prompt.value = CollisionPrompt(c, deferred)
                 // Worker thread blocks here until the user answers or cancels.
-                val (policy, all) = runBlocking { deferred.await() }
-                _prompt.value = null
+                val (policy, all) = try { runBlocking { deferred.await() } } finally { _prompt.value = null }
                 if (all) sticky = policy
                 policy
             }

@@ -26,13 +26,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.patronhubdevs.filemanager.core.common.Formatters
@@ -63,7 +64,7 @@ import javax.inject.Inject
 fun BrowseScreen(actions: HomeActions, viewModel: HomeViewModel = hiltViewModel()) {
     val s by viewModel.state.collectAsStateWithLifecycle()
     val access = rememberStorageAccess(s, viewModel, actions)
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
 
     Scaffold(topBar = { AppTopBar(title = "Browse") }) { pad ->
         if (s.loadingVolumes) { LoadingState(Modifier.padding(pad)); return@Scaffold }
@@ -77,7 +78,7 @@ fun BrowseScreen(actions: HomeActions, viewModel: HomeViewModel = hiltViewModel(
                             title = v.label,
                             subtitle = when {
                                 !v.isMounted -> "Not mounted"
-                                v.totalBytes > 0 -> "${Formatters.size(v.freeBytes)} free of ${Formatters.size(v.totalBytes)}" + if (granted) "" else " · tap to grant access"
+                                v.totalBytes > 0 -> "${Formatters.size(v.freeBytes)} free of ${Formatters.size(v.totalBytes)}" + if (granted || s.fullAccess) "" else " · tap to grant access"
                                 else -> "Usage unavailable"
                             },
                             icon = volumeIcon(v),

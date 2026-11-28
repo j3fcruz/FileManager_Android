@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.util.UnstableApi
 import androidx.core.content.FileProvider
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,11 +67,14 @@ import com.patronhubdevs.filemanager.core.designsystem.ErrorState
 import com.patronhubdevs.filemanager.core.designsystem.LoadingState
 import com.patronhubdevs.filemanager.core.filesystem.FileRef
 import com.patronhubdevs.filemanager.core.filesystem.MimeCategories
+import com.patronhubdevs.filemanager.core.filesystem.StaleFiles
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 private const val MAX_COPY_FOR_EXTERNAL = 256L * 1024 * 1024
+private const val STALE_SHARE_MS = 60L * 60 * 1000
 
 /**
  * URI another app may read. SAF/MediaStore URIs pass through. Local files go through FileProvider;
@@ -83,8 +89,11 @@ suspend fun externalUri(context: Context, ref: FileRef): Uri = withContext(Dispa
         FileProvider.getUriForFile(context, authority, file)
     } catch (_: IllegalArgumentException) {
         require(file.length() <= MAX_COPY_FOR_EXTERNAL) { "This file is too large to hand to another app (limit 256 MB)." }
-        val dir = File(context.cacheDir, "share").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
+        // One directory per share: a copy another app is still reading is never deleted by a later share.
+        // Old copies are removed by age (the same one-hour rule MainActivity applies at startup).
+        val root = File(context.cacheDir, "share").apply { mkdirs() }
+        StaleFiles.purge(root, STALE_SHARE_MS)
+        val dir = File(root, UUID.randomUUID().toString()).apply { mkdirs() }
         val copy = File(dir, file.name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
         file.copyTo(copy, overwrite = true)
         FileProvider.getUriForFile(context, authority, copy)
@@ -119,6 +128,17 @@ fun PreviewScreen(onBack: () -> Unit, viewModel: PreviewViewModel = hiltViewMode
     var showInfo by remember { mutableStateOf(false) }
     val item = viewModel.item
     val mime = item?.mimeType ?: item?.let { MimeCategories.mimeFor(it.extension) }
+    val installing by viewModel.installing.collectAsStateWithLifecycle()
+    var showInstallPermission by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        viewModel.installMessages.collect { m ->
+            val r = snackbar.showSnackbar(m.text, actionLabel = if (m.openPackage != null) "Open" else null, duration = SnackbarDuration.Long)
+            if (r == SnackbarResult.ActionPerformed && m.openPackage != null) {
+                ctx.packageManager.getLaunchIntentForPackage(m.openPackage)?.let { viewModel.expectExternalUi(); ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    ?: snackbar.showSnackbar("This app has no launcher screen")
+            }
+        }
+    }
     fun external(share: Boolean) {
         scope.launch { launchExternal(ctx, viewModel.ref, mime, share)?.let { snackbar.showSnackbar(it) } }
     }
@@ -161,10 +181,30 @@ fun PreviewScreen(onBack: () -> Unit, viewModel: PreviewViewModel = hiltViewMode
                     Text("Version: ${s.versionName ?: "?"} (${s.versionCode})")
                     Text("Min SDK ${s.minSdk} · Target SDK ${s.targetSdk}")
                     Text("Size: ${Formatters.size(s.sizeBytes)}")
-                    Text("Metadata only. This app never installs or runs APK files.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.md))
+                    s.signerSha256?.let { Text("Signer SHA-256:", style = MaterialTheme.typography.labelMedium); SelectionContainer { Text(it, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) } }
+                        ?: Text("Not signed or signature unreadable", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        "Install only APKs from sources you trust. Android will ask you to confirm, and Play Protect may scan the app.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.md),
+                    )
+                    Button(
+                        onClick = { if (viewModel.canInstall()) viewModel.install() else showInstallPermission = true },
+                        enabled = !installing,
+                        modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm),
+                    ) { Text(if (installing) "Installing\u2026" else "Install") }
                 }
             }
         }
+    }
+
+    if (showInstallPermission) {
+        AlertDialog(
+            onDismissRequest = { showInstallPermission = false },
+            title = { Text("Allow installing apps?") },
+            text = { Text("Android needs your permission before File Manager can install apps. Turn on \"Allow from this source\" on the next screen, come back, and tap Install again. You can revoke it any time in Android settings.") },
+            confirmButton = { TextButton(onClick = { showInstallPermission = false; ctx.startActivity(viewModel.permissionSettingsIntent()) }) { Text("Open settings") } },
+            dismissButton = { TextButton(onClick = { showInstallPermission = false }) { Text("Cancel") } },
+        )
     }
 
     if (showInfo && item != null) {
@@ -231,6 +271,9 @@ private fun PdfPages(ref: FileRef) {
     }
 }
 
+// PlayerView.controllerShowTimeoutMs is Media3 @UnstableApi; opt in on this one declaration only.
+// Must be androidx.annotation.OptIn (lint UnsafeOptInUsageError); kotlin.OptIn is not recognised for Media3 markers.
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun MediaPlayer(uri: String, isVideo: Boolean) {
     val ctx = LocalContext.current

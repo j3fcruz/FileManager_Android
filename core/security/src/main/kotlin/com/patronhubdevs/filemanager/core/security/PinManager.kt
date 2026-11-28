@@ -75,7 +75,7 @@ class PinManager(
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeBytes(cipher.encrypt(plain, AAD))
-        check(tmp.renameTo(file)) { "Could not persist PIN record" }
+        AtomicFiles.replace(tmp, file)
         plain.fill(0)
     }
 

@@ -61,10 +61,14 @@ data class VaultUi(val entries: List<VaultEntry> = emptyList(), val busy: Boolea
 @HiltViewModel
 class VaultViewModel @Inject constructor(
     private val vault: PrivateVault,
+    private val lock: com.patronhubdevs.filemanager.core.security.AppLockState,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val _s = MutableStateFlow(VaultUi())
     val state: StateFlow<VaultUi> = _s.asStateFlow()
+
+    /** Leaving for the system picker/save dialog must not trigger the app lock on return. */
+    fun expectExternalUi() = lock.beginExternalFlow()
 
     init { reload() }
 
@@ -123,7 +127,7 @@ fun VaultScreen(onBack: () -> Unit, viewModel: VaultViewModel = hiltViewModel())
 
     Scaffold(
         topBar = { AppTopBar(title = "Private folder", onBack = onBack) },
-        floatingActionButton = { FloatingActionButton(onClick = { picker.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.Add, "Add file to private folder") } },
+        floatingActionButton = { FloatingActionButton(onClick = { viewModel.expectExternalUi(); picker.launch(arrayOf("*/*")) }) { Icon(Icons.Outlined.Add, "Add file to private folder") } },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
         Column(Modifier.padding(pad)) {
@@ -137,7 +141,7 @@ fun VaultScreen(onBack: () -> Unit, viewModel: VaultViewModel = hiltViewModel())
                         supportingContent = { Text(Formatters.size(e.encryptedSize) + " (encrypted)") },
                         trailingContent = {
                             Row {
-                                IconButton(onClick = { exporting = e; saver.launch(e.originalName) }) { Icon(Icons.Outlined.Download, "Export ${e.originalName}") }
+                                IconButton(onClick = { exporting = e; viewModel.expectExternalUi(); saver.launch(e.originalName) }) { Icon(Icons.Outlined.Download, "Export ${e.originalName}") }
                                 IconButton(onClick = { deleting = e }) { Icon(Icons.Outlined.Delete, "Delete ${e.originalName}") }
                             }
                         },

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.EnhancedEncryption
 import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lan
@@ -28,6 +29,18 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.outlined.Password
+import androidx.compose.ui.window.DialogProperties
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.PersistableBundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -45,13 +58,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.patronhubdevs.filemanager.core.designsystem.AppTopBar
+import com.patronhubdevs.filemanager.core.security.RecoveryCodeManager
 import com.patronhubdevs.filemanager.core.designsystem.Dimens
 import com.patronhubdevs.filemanager.core.designsystem.SettingsDivider
 import com.patronhubdevs.filemanager.core.designsystem.SettingsGroup
@@ -64,6 +85,11 @@ fun SettingsScreen(
     onBack: (() -> Unit)?,
     onOpenNetwork: () -> Unit,
     onOpenVault: () -> Unit,
+    onOpenStorageAccess: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
+    onOpenHowTo: () -> Unit = {},
+    /** Official product website; opened in the external browser (HTTPS only). Empty hides the row. */
+    supportUrl: String = "",
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
@@ -72,9 +98,9 @@ fun SettingsScreen(
     var pinDialog by remember { mutableStateOf<String?>(null) } // "set" | "remove"
     var dialog by remember { mutableStateOf<String?>(null) }    // "theme" | "sort" | "autolock" | "licenses"
     val context = LocalContext.current
-    val version = remember(context) {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "unknown"
-    }
+    val scope = rememberCoroutineScope()
+    val appInfo = remember(context) { readAppInfo(context) }
+    val codesSaver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri -> if (uri != null) viewModel.saveBackupCodes(uri) }
 
     LaunchedEffect(ui.message) { ui.message?.let { snackbar.showSnackbar(it); viewModel.messageShown() } }
 
@@ -141,14 +167,26 @@ fun SettingsScreen(
                             title = "Auto-lock", subtitle = autoLockLabel(s.autoLockSeconds), icon = Icons.Outlined.Timer,
                             onClick = { dialog = "autolock" },
                         )
+                        SettingsDivider()
+                        SettingsItem(
+                            title = "Backup codes", subtitle = backupCodesLabel(ui.backupCodesLeft), icon = Icons.Outlined.Password,
+                            trailing = { TextButton(onClick = { pinDialog = "codes" }) { Text(if (ui.backupCodesLeft == 0) "Create" else "New codes") } },
+                        )
                     }
                     SettingsDivider()
                     SettingsItem(
-                        title = "Private folder", subtitle = "Encrypted storage protected by your PIN", icon = Icons.Outlined.EnhancedEncryption,
+                        title = "Private folder", subtitle = "Encrypted files stored inside the app", icon = Icons.Outlined.EnhancedEncryption,
                         onClick = onOpenVault, trailing = { Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
                     )
                 }
 
+                SettingsGroup("Storage") {
+                    SettingsItem(
+                        title = "Storage access", subtitle = "Full access, folders, SD card and USB",
+                        icon = Icons.Outlined.FolderOpen,
+                        onClick = onOpenStorageAccess, trailing = { Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                    )
+                }
                 SettingsGroup("Network") {
                     SettingsItem(
                         title = "SMB connections", subtitle = "Add, browse and remove saved servers (passwords are stored encrypted)", icon = Icons.Outlined.Lan,
@@ -156,11 +194,15 @@ fun SettingsScreen(
                     )
                 }
 
-                SettingsGroup("About") {
-                    SettingsItem(title = "PatronHubDevs File Manager", subtitle = "Version $version", icon = Icons.Outlined.Info)
-                    SettingsDivider()
-                    SettingsItem(title = "Publisher", subtitle = "PatronHubDevs IT Services")
-                    SettingsDivider()
+                HelpAndAboutGroup(
+                    versionLine = "Version ${appInfo.versionName} (build ${appInfo.versionCode}) · PatronHubDevs IT Services",
+                    showSupport = supportUrl.isNotEmpty(),
+                    onHowTo = onOpenHowTo,
+                    onSupport = { if (!openHttpsUrl(context, supportUrl)) scope.launch { snackbar.showSnackbar("No web browser available to open this link") } },
+                    onAbout = onOpenAbout,
+                )
+
+                SettingsGroup("Privacy & licenses") {
                     SettingsItem(title = "Privacy", subtitle = "No analytics, no ads, no tracking. Network access is used only for SMB connections you create.")
                     SettingsDivider()
                     SettingsItem(title = "Open-source licenses", subtitle = "Libraries used by this app", onClick = { dialog = "licenses" })
@@ -201,8 +243,18 @@ fun SettingsScreen(
         )
     }
 
+    ui.newBackupCodes?.let { list ->
+        BackupCodesDialog(
+            codes = list,
+            onCopy = { copySensitive(context, RecoveryCodeManager.formatForExport(list, "File Manager", Publisher.NAME)) },
+            onSave = { viewModel.expectExternalUi(); codesSaver.launch("File_Manager_backup_codes.txt") },
+            onDone = viewModel::dismissBackupCodes,
+        )
+    }
+
     when (pinDialog) {
         "set" -> PinDialog("Set a PIN (4-12 digits)", "Save", onDismiss = { pinDialog = null }) { viewModel.setPin(it); pinDialog = null }
+        "codes" -> PinDialog("Enter current PIN to create new backup codes. Old codes stop working.", "Create", onDismiss = { pinDialog = null }) { viewModel.regenerateCodes(it); pinDialog = null }
         "remove" -> PinDialog("Enter current PIN to remove lock", "Remove", onDismiss = { pinDialog = null }) { viewModel.disableLock(it); pinDialog = null }
     }
 }
@@ -210,6 +262,19 @@ fun SettingsScreen(
 private fun themeLabel(mode: String) = when (mode) { "LIGHT" -> "Light"; "DARK" -> "Dark"; else -> "System default" }
 private fun sortLabel(field: String, desc: Boolean) =
     "${when (field) { "SIZE" -> "Size"; "DATE" -> "Date modified"; "TYPE" -> "Type"; else -> "Name" }}, ${if (desc) "descending" else "ascending"}"
+private fun backupCodesLabel(left: Int) = when {
+    left <= 0 -> "None yet. Without them a forgotten PIN can only be fixed by clearing app data."
+    left <= 2 -> "$left of 10 unused. Running low, create new codes."
+    else -> "$left of 10 unused. Each resets a forgotten PIN once."
+}
+
+private fun copySensitive(ctx: Context, text: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    val clip = ClipData.newPlainText("Backup codes", text)
+    clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } // hidden from clipboard previews (API 33+)
+    cm.setPrimaryClip(clip)
+}
+
 private fun autoLockLabel(sec: Long) = when (sec) { 0L -> "Immediately when leaving the app"; 30L -> "After 30 seconds"; 120L -> "After 2 minutes"; 600L -> "After 10 minutes"; else -> "After $sec seconds" }
 
 /** Single-choice dialog with radio buttons; the whole row is the target and selection is announced as a RadioButton. */
@@ -257,5 +322,66 @@ fun PinDialog(title: String, confirm: String, onDismiss: () -> Unit, onPin: (Cha
         },
         confirmButton = { TextButton(enabled = pin.length >= 4, onClick = { onPin(pin.toCharArray()) }) { Text(confirm) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Settings → "Help & about": How to use, Help / Contact support, About. Stateless so it can be tested without Hilt. */
+@Composable
+fun HelpAndAboutGroup(versionLine: String, showSupport: Boolean, onHowTo: () -> Unit, onSupport: () -> Unit, onAbout: () -> Unit) {
+    SettingsGroup("Help & about") {
+        SettingsItem(
+            title = "How to use", subtitle = "Browsing, selecting, copy and move, storage access, private folder, SMB", icon = Icons.AutoMirrored.Outlined.HelpOutline,
+            onClick = onHowTo, trailing = { Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            modifier = Modifier.testTag("settings_howto"),
+        )
+        if (showSupport) {
+            SettingsDivider()
+            SettingsItem(
+                title = "Help / Contact support", subtitle = "Opens the product website in your browser", icon = Icons.Outlined.SupportAgent,
+                onClick = onSupport, trailing = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, "Opens in browser", tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                modifier = Modifier.testTag("settings_support"),
+            )
+        }
+        SettingsDivider()
+        SettingsItem(
+            title = "About", subtitle = versionLine, icon = Icons.Outlined.Info,
+            onClick = onAbout, trailing = { Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            modifier = Modifier.testTag("settings_about"),
+        )
+    }
+}
+
+/** Shown exactly once after codes are generated. Cannot be dismissed until the user confirms they stored them. */
+@Composable
+fun BackupCodesDialog(codes: List<String>, onCopy: () -> Unit, onSave: () -> Unit, onDone: () -> Unit) {
+    var saved by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
+        title = { Text("Save your backup codes") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("If you forget your PIN, each code below resets it once. They are shown only now and cannot be viewed again. Store them somewhere safe and offline.",
+                    style = MaterialTheme.typography.bodyMedium)
+                Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    codes.chunked(2).forEachIndexed { row, pair ->
+                        Row(Modifier.fillMaxWidth()) {
+                            pair.forEachIndexed { col, c ->
+                                Text("%2d. %s".format(row * 2 + col + 1, c), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onCopy) { Text("Copy") }
+                    OutlinedButton(onClick = onSave) { Text("Save as file") }
+                }
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(saved, { saved = it })
+                    Text("I have saved these codes", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = saved, onClick = onDone) { Text("Done") } },
     )
 }

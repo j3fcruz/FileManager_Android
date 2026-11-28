@@ -20,6 +20,8 @@ data class StorageVolumeInfo(
     /** True when full browsing needs the user to grant access via the SAF picker. */
     val needsSafGrant: Boolean,
     val isMounted: Boolean,
+    /** Filesystem root of this volume for direct-path browsing; only usable when All files access is granted. */
+    val fullRoot: FileRef? = null,
     /** ExternalStorageProvider volume id ("primary" or UUID); matches SAF tree document ids. */
     val safVolumeId: String = "",
 ) {
@@ -36,13 +38,13 @@ data class StorageVolumeInfo(
  */
 class StorageVolumes(private val context: Context) {
 
-    fun discover(): List<StorageVolumeInfo> {
+    fun discover(fullAccess: Boolean = false): List<StorageVolumeInfo> {
         val sm = context.getSystemService(Context.STORAGE_SERVICE) as StorageManager
         val appDirs = context.getExternalFilesDirs(null).filterNotNull()
-        return sm.storageVolumes.map { vol -> describe(vol, appDirs) }
+        return sm.storageVolumes.map { vol -> describe(vol, appDirs, fullAccess) }
     }
 
-    private fun describe(vol: StorageVolume, appDirs: List<File>): StorageVolumeInfo {
+    private fun describe(vol: StorageVolume, appDirs: List<File>, fullAccess: Boolean): StorageVolumeInfo {
         val state = vol.state
         val mounted = state == Environment.MEDIA_MOUNTED || state == Environment.MEDIA_MOUNTED_READ_ONLY
         // StorageVolume.getDirectory() exists only on API 30+. Below that we stat the volume's
@@ -68,14 +70,18 @@ class StorageVolumes(private val context: Context) {
             if (vol.isPrimary) f.absolutePath.startsWith("/storage/emulated")
             else vol.uuid != null && f.absolutePath.contains(vol.uuid!!)
         }
+        val root: File? = dir ?: if (vol.isPrimary) {
+            @Suppress("DEPRECATION") Environment.getExternalStorageDirectory()
+        } else appDir?.absolutePath?.substringBefore("/Android/data")?.takeIf { it.startsWith("/") }?.let(::File)
         return StorageVolumeInfo(
             label = vol.getDescription(context),
             kind = kind,
             totalBytes = total,
             freeBytes = free,
             appDir = appDir?.let { FileRef.local(it.absolutePath) },
-            needsSafGrant = true,
+            needsSafGrant = !fullAccess,
             isMounted = mounted,
+            fullRoot = root?.takeIf { mounted }?.let { FileRef.local(it.absolutePath) },
             safVolumeId = if (vol.isPrimary) SafTreeIds.PRIMARY else vol.uuid.orEmpty(),
         )
     }

@@ -50,7 +50,7 @@ class FaultyBackend(
         if (noAtomicMove) null else d.moveWithin(source, sourceParent, targetParent)
 
     override fun delete(ref: FileRef): Boolean =
-        if (failDeleteNamed != null && ref.value.endsWith("/" + failDeleteNamed)) false else d.delete(ref)
+        if (failDeleteNamed != null && ref.value.replace('\\', '/').endsWith("/" + failDeleteNamed)) false else d.delete(ref)
 
     // The wrapper breaks FileOutputStream identity, so fsync is skipped here (covered by real-backend tests).
     override fun sync(out: java.io.OutputStream) {}
